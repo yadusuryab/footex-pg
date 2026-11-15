@@ -38,7 +38,10 @@ import { CartItem } from "@/lib/types/checkout";
 import { CheckoutStep, CustomerDetails } from "@/lib/types/checkout";
 import { getExpectedDelivery } from "@/lib/checkout-utils";
 import { EmptyCart } from "@/components/checkout/empty-cart";
-import { PaymentStep } from "@/components/checkout/payment-step";
+import {
+  PaymentStep,
+  type CustomAddon,
+} from "@/components/checkout/payment-step";
 
 const SITE_ORIGIN = "https://footex.in";
 
@@ -111,6 +114,8 @@ export default function CheckoutPage() {
 
   const [freeSocksOffer, setFreeSocksOffer] = useState(false);
   const [shoeCleanerAddon, setShoeCleanerAddon] = useState(false);
+  const [customAddons, setCustomAddons] = useState<CustomAddon[]>([]);
+  const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   // Preload Razorpay so it's usually ready before the click
@@ -129,14 +134,28 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     client
-      .fetch(`*[_type == "settings"][0]{ freeSocksOffer, shoeCleanerAddon }`)
+      .fetch(
+        `*[_type == "settings"][0]{
+          freeSocksOffer,
+          shoeCleanerAddon,
+          "customAddons": customAddons[isActive != false]{
+            _key,
+            title,
+            description,
+            price,
+            "imageUrl": image.asset->url + "?w=200&h=200&auto=format&q=80&fit=crop"
+          }
+        }`,
+      )
       .then((data) => {
         setFreeSocksOffer(!!data?.freeSocksOffer);
         setShoeCleanerAddon(!!data?.shoeCleanerAddon);
+        setCustomAddons(Array.isArray(data?.customAddons) ? data.customAddons : []);
       })
       .catch(() => {
         setFreeSocksOffer(false);
         setShoeCleanerAddon(false);
+        setCustomAddons([]);
       })
       .finally(() => setSettingsLoaded(true));
   }, []);
@@ -146,6 +165,15 @@ export default function CheckoutPage() {
       setAddShoeCleaner(false);
     }
   }, [settingsLoaded, shoeCleanerAddon, addShoeCleaner]);
+
+  // Drop selected add-ons that were disabled or removed in Sanity
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    setSelectedAddonKeys((prev) => {
+      const valid = prev.filter((k) => customAddons.some((a) => a._key === k));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [settingsLoaded, customAddons]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -161,6 +189,12 @@ export default function CheckoutPage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [isLoading]);
+
+  const toggleCustomAddon = (key: string) => {
+    setSelectedAddonKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
 
   const mainProduct = cartItems[0];
 
@@ -209,7 +243,17 @@ export default function CheckoutPage() {
 
   const cleanerCharge =
     shoeCleanerAddon && addShoeCleaner ? SHOE_CLEANER_PRICE : 0;
-  const totalAmount = subtotal + shippingCharge + cleanerCharge;
+
+  const selectedCustomAddons = customAddons.filter((a) =>
+    selectedAddonKeys.includes(a._key),
+  );
+  const customAddonsCharge = selectedCustomAddons.reduce(
+    (sum, a) => sum + (Number(a.price) || 0),
+    0,
+  );
+
+  const totalAmount =
+    subtotal + shippingCharge + cleanerCharge + customAddonsCharge;
 
   // COD advance: one pair = COD shipping (₹150 Kerala / ₹200 outside),
   // two pair = flat ₹300. Same helper the server uses.
@@ -321,6 +365,10 @@ export default function CheckoutPage() {
         ? "Free (Prepaid)"
         : `₹${shippingCharge} (${isCod ? "COD" : "Prepaid"})`;
 
+    const customAddonLines = selectedCustomAddons
+      .map((a) => `- Add-on: ${a.title} (+₹${a.price})\n`)
+      .join("");
+
     return `*ORDER CONFIRMATION – ${title}*
 ⚠️ ${reason}. Please confirm this order manually.
 
@@ -341,7 +389,7 @@ ${pairLines.join("\n\n")}
 
 *PAYMENT SUMMARY*
 - Product Price: ₹${subtotal}
-${cleanerCharge > 0 ? `- Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}- Shipping: ${shippingLine}
+${cleanerCharge > 0 ? `- Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}- Shipping: ${shippingLine}
 ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
 *Total Amount Payable: ₹${totalAmount}✅*`.trim();
   };
@@ -422,6 +470,7 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
           customerDetails, // server validates state for the outside-Kerala charge
           shippingMethod,
           addShoeCleaner: shoeCleanerAddon && addShoeCleaner,
+          customAddonKeys: selectedAddonKeys, // server re-reads title/price from Sanity
           freeSocksOffer,
           expectedDeliveryLabel: activeDelivery.label,
         }),
@@ -533,6 +582,9 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
             shoeCleanerAddon={shoeCleanerAddon}
             addShoeCleaner={addShoeCleaner}
             setAddShoeCleaner={setAddShoeCleaner}
+            customAddons={customAddons}
+            selectedAddonKeys={selectedAddonKeys}
+            toggleCustomAddon={toggleCustomAddon}
             shippingMethod={shippingMethod}
             setShippingMethod={setShippingMethod}
             onlineDeliveryLabel={onlineDelivery.label}
@@ -563,6 +615,7 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
           freeSocksOffer={freeSocksOffer}
           shoeCleanerAddon={shoeCleanerAddon}
           addShoeCleaner={addShoeCleaner}
+          selectedCustomAddons={selectedCustomAddons}
           shippingMethod={shippingMethod}
           shippingCharge={shippingCharge}
           outsideKeralaExtra={shipping.outsideExtra}

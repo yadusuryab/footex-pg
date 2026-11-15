@@ -12,6 +12,8 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET!,
 });
 
+type SanityCustomAddon = { _key: string; title: string; price: number };
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -71,6 +73,50 @@ export async function POST(req: NextRequest) {
       state: string;
     });
 
+    // ---- 2b. Custom add-ons: title + price always come from Sanity ----
+    const requestedKeys: string[] = Array.isArray(body?.customAddonKeys)
+      ? Array.from(
+          new Set(
+            body.customAddonKeys.filter(
+              (k: unknown): k is string => typeof k === "string" && !!k,
+            ),
+          ),
+        )
+      : [];
+
+    let customAddons: SanityCustomAddon[] = [];
+    if (requestedKeys.length > 0) {
+      const found: SanityCustomAddon[] =
+        (await serverClient.fetch(
+          `*[_type == "settings"][0].customAddons[isActive != false && _key in $keys]{ _key, title, price }`,
+          { keys: requestedKeys },
+        )) ?? [];
+
+      if (found.length !== requestedKeys.length) {
+        return NextResponse.json(
+          { error: "An add-on is no longer available. Please review your order." },
+          { status: 400 },
+        );
+      }
+      customAddons = found.map((a) => ({
+        _key: a._key,
+        title: a.title,
+        price: Math.max(0, Number(a.price) || 0),
+      }));
+    }
+
+    const customAddonsTotal = customAddons.reduce((s, a) => s + a.price, 0);
+
+    // Add-ons raise the total. Prepaid pays it now; COD pays it on delivery
+    // (COD advance stays as priced).
+    const totalAmount = priced.totalAmount + customAddonsTotal;
+    const paymentAmount = priced.isCod
+      ? priced.paymentAmount
+      : priced.paymentAmount + customAddonsTotal;
+    const remainingAmount = priced.isCod
+      ? priced.remainingAmount + customAddonsTotal
+      : priced.remainingAmount;
+
     // ---- 3. Create Sanity order (payment pending) ----
     const orderId = generateOrderId();
     const sanityDoc = {
@@ -99,9 +145,15 @@ export async function POST(req: NextRequest) {
       shippingMethod,
       shoeCleanerAddon: !!addShoeCleaner,
       freeSocksOffer: !!freeSocksOffer,
+      customAddons: customAddons.map((a) => ({
+        _key: a._key,
+        _type: "orderCustomAddon",
+        title: a.title,
+        price: a.price,
+      })),
       subtotal: priced.subtotal,
       shippingCharge: priced.shippingCharge,
-      totalAmount: priced.totalAmount,
+      totalAmount,
       expectedDeliveryLabel: body.expectedDeliveryLabel || "",
       paymentStatus: "pending",
       fulfillmentStatus: "pending",
@@ -111,7 +163,7 @@ export async function POST(req: NextRequest) {
 
     // ---- 4. Create Razorpay order ----
     const rzpOrder = await razorpay.orders.create({
-      amount: priced.paymentAmount * 100,
+      amount: paymentAmount * 100,
       currency: "INR",
       receipt: orderId,
       notes: {
@@ -119,7 +171,7 @@ export async function POST(req: NextRequest) {
         sanityOrderId_human: orderId,
         offerType,
         isCod: String(priced.isCod),
-        remainingAmount: String(priced.remainingAmount),
+        remainingAmount: String(remainingAmount),
       },
     });
 
@@ -138,9 +190,9 @@ export async function POST(req: NextRequest) {
         currency: rzpOrder.currency,
       },
       // returned for display only — never trust these on later requests
-      paymentAmount: priced.paymentAmount,
-      totalAmount: priced.totalAmount,
-      remainingAmount: priced.remainingAmount,
+      paymentAmount,
+      totalAmount,
+      remainingAmount,
     });
   } catch (e: any) {
     console.error("[checkout/create-order]", e);

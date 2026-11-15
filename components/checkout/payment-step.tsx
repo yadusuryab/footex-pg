@@ -1,7 +1,7 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Truck, Check, Gift } from "lucide-react";
+import { ArrowRight, Truck, Check, Gift, Package } from "lucide-react";
 import { ProductImage } from "./product-image";
 import { CartItem } from "@/lib/types/checkout";
 import {
@@ -11,6 +11,14 @@ import {
 } from "@/lib/checkout-shipping";
 import { ShoeCleanerAddon } from "./shoe-cleaner";
 
+export type CustomAddon = {
+  _key: string;
+  title: string;
+  description?: string;
+  price: number;
+  imageUrl?: string;
+};
+
 export function PaymentStep({
   offerType,
   mainProduct,
@@ -19,6 +27,9 @@ export function PaymentStep({
   shoeCleanerAddon,
   addShoeCleaner,
   setAddShoeCleaner,
+  customAddons = [],
+  selectedAddonKeys = [],
+  toggleCustomAddon,
   shippingMethod,
   setShippingMethod,
   onlineDeliveryLabel,
@@ -33,6 +44,9 @@ export function PaymentStep({
   shoeCleanerAddon: boolean;
   addShoeCleaner: boolean;
   setAddShoeCleaner: (v: boolean) => void;
+  customAddons?: CustomAddon[];
+  selectedAddonKeys?: string[];
+  toggleCustomAddon?: (key: string) => void;
   shippingMethod: "online" | "cod";
   setShippingMethod: (v: "online" | "cod") => void;
   onlineDeliveryLabel: string;
@@ -222,6 +236,71 @@ export function PaymentStep({
             addShoeCleaner={addShoeCleaner}
             setAddShoeCleaner={setAddShoeCleaner}
           />
+        )}
+
+        {/* Custom add-ons (managed in Sanity > Site Settings) */}
+        {customAddons.length > 0 && toggleCustomAddon && (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              Add-ons
+            </p>
+            {customAddons.map((addon) => {
+              const selected = selectedAddonKeys.includes(addon._key);
+              return (
+                <button
+                  key={addon._key}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={selected}
+                  onClick={() => toggleCustomAddon(addon._key)}
+                  className={`w-full text-left flex items-center gap-3 rounded-2xl border p-3 transition-all ${
+                    selected
+                      ? "border-foreground bg-foreground/[0.03]"
+                      : "border-border hover:border-foreground/30"
+                  }`}
+                >
+                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-muted flex items-center justify-center">
+                    {addon.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={addon.imageUrl}
+                        alt={addon.title}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Package className="h-5 w-5 text-muted-foreground" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium truncate">
+                        {addon.title}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground shrink-0">
+                        +₹{addon.price}
+                      </span>
+                    </div>
+                    {addon.description && (
+                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                        {addon.description}
+                      </p>
+                    )}
+                  </div>
+                  <div
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all ${
+                      selected
+                        ? "border-foreground bg-foreground"
+                        : "border-muted-foreground/40"
+                    }`}
+                  >
+                    {selected && (
+                      <Check className="h-3 w-3 text-background" strokeWidth={3} />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         )}
 
         <Button

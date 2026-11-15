@@ -38,31 +38,31 @@ const shoe = {
       initialValue: [6, 7, 8, 9, 10],
     },
     {
-  name: "disabledSizes",
-  title: "Disabled Sizes",
-  type: "array",
-  of: [{ type: "number" }],
-  options: { list: [6, 7, 8, 9, 10] },
-  description: "Sizes shown but not selectable",
-  initialValue: [],
-},
+      name: "disabledSizes",
+      title: "Disabled Sizes",
+      type: "array",
+      of: [{ type: "number" }],
+      options: { list: [6, 7, 8, 9, 10] },
+      description: "Sizes shown but not selectable",
+      initialValue: [],
+    },
     { name: "colorVariants", title: "Color Variants", type: "array", of: [{ type: "string" }] },
     {
-  name: "productLabel",
-  title: "Product Label",
-  type: "array",
-  of: [{ type: "string" }],
-  options: {
-    list: [
-      { title: "Trending", value: "trending" },
-      { title: "New Arrival", value: "new-arrival" },
-      { title: "Best Seller", value: "best-seller" },
-      { title: "Limited Edition", value: "limited-edition" },
-      { title: "Sale", value: "sale" },
-    ],
-    layout: "list",
-  },
-},
+      name: "productLabel",
+      title: "Product Label",
+      type: "array",
+      of: [{ type: "string" }],
+      options: {
+        list: [
+          { title: "Trending", value: "trending" },
+          { title: "New Arrival", value: "new-arrival" },
+          { title: "Best Seller", value: "best-seller" },
+          { title: "Limited Edition", value: "limited-edition" },
+          { title: "Sale", value: "sale" },
+        ],
+        layout: "list",
+      },
+    },
     {
       name: "tags",
       title: "Tags",
@@ -125,7 +125,6 @@ const shoe = {
       ],
     },
   ],
-
 }
 
 const review = {
@@ -173,6 +172,36 @@ const settings = {
     { name: "title", title: "Settings Label", type: "string", initialValue: "Global Settings", readOnly: true },
     { name: "freeSocksOffer", title: "Free Socks Offer", type: "boolean", initialValue: false, description: "Enable/disable free socks offer site-wide" },
     { name: "shoeCleanerAddon", title: "Shoe Cleaner Addon", type: "boolean", initialValue: false, description: "Enable/disable shoe cleaner addon site-wide" },
+    {
+      name: "customAddons",
+      title: "Custom Add-ons",
+      type: "array",
+      description: "Create your own add-ons shown at checkout",
+      of: [
+        {
+          type: "object",
+          name: "customAddon",
+          title: "Add-on",
+          fields: [
+            { name: "title", title: "Title", type: "string", validation: (Rule: any) => Rule.required() },
+            { name: "image", title: "Image", type: "image", options: { hotspot: true } },
+            { name: "description", title: "Description", type: "text", rows: 3 },
+            { name: "price", title: "Price (₹)", type: "number", validation: (Rule: any) => Rule.required().min(0) },
+            { name: "isActive", title: "Active?", type: "boolean", initialValue: true },
+          ],
+          preview: {
+            select: { title: "title", price: "price", media: "image", isActive: "isActive" },
+            prepare({ title, price, media, isActive }: any) {
+              return {
+                title,
+                subtitle: `₹${price ?? 0}${isActive ? "" : " • Inactive"}`,
+                media,
+              }
+            },
+          },
+        },
+      ],
+    },
   ],
 }
 
@@ -223,6 +252,27 @@ const order = {
     },
     { name: "shoeCleanerAddon", title: "Shoe Cleaner Addon", type: "boolean", initialValue: false },
     { name: "freeSocksOffer", title: "Free Socks Offer Applied", type: "boolean", initialValue: false },
+    {
+      name: "customAddons",
+      title: "Custom Add-ons",
+      type: "array",
+      of: [
+        {
+          type: "object",
+          name: "orderCustomAddon",
+          fields: [
+            { name: "title", title: "Title", type: "string" },
+            { name: "price", title: "Price", type: "number" },
+          ],
+          preview: {
+            select: { title: "title", price: "price" },
+            prepare({ title, price }: any) {
+              return { title, subtitle: `₹${price ?? 0}` }
+            },
+          },
+        },
+      ],
+    },
 
     { name: "subtotal", title: "Subtotal", type: "number" },
     { name: "shippingCharge", title: "Shipping Charge", type: "number" },

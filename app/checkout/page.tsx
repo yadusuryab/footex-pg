@@ -357,66 +357,56 @@ export default function CheckoutPage() {
 
   // reason  -> gateway failure fallback (order not confirmed, manual check)
   // orderId -> WhatsApp-mode order already saved in Sanity
-  const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : SITE_ORIGIN;
+const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : SITE_ORIGIN;
 
-    let pairLines = [
-      `*Selected Pair :* ${origin}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
-    ];
-    if (hasFreePair && freeProduct) {
-      pairLines = [
-        `*PAIR 1 :* ${origin}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
-        `*PAIR 2 :* ${origin}/p/${freeProduct._id}\nSize: ${freeProduct.selectedSize || "N/A"}`,
-      ];
-    }
+  const pairBlock = (n: number, p: any) => {
+    const extra = Math.max(0, (p?.price || BASE_PRICE) - BASE_PRICE);
+    return `*PAIR ${n}*\nProduct: ${p?.productName?.toUpperCase() || "Unknown"}\nSize: ${p?.selectedSize || "N/A"}\nExtra: ₹${extra}\nLink: ${origin}/p/${p?._id}`;
+  };
 
-    const title = isOnePair ? "Your Selected Pair" : "2 PAIR COMBO";
+  const pairs = [pairBlock(1, mainProduct)];
+  if (hasFreePair && freeProduct) pairs.push(pairBlock(2, freeProduct));
 
-    const shippingLine =
-      shippingCharge === 0
-        ? "Free (Prepaid)"
-        : `₹${shippingCharge} (${isCod ? "COD" : "Prepaid"})`;
+  const title = isOnePair ? "1 PAIR SHOES ORDER" : "2 PAIR SHOES ORDER";
 
-    const customAddonLines = selectedCustomAddons
-      .map((a) => `- Add-on: ${a.title} (+₹${a.price})\n`)
-      .join("");
+  const headerLine = opts.reason
+    ? `⚠️ ${opts.reason}. Please confirm this order manually.\n\n`
+    : opts.orderId
+      ? `Order ID: ${opts.orderId}\n\n`
+      : "";
 
-    const headerLine = opts.reason
-      ? `⚠️ ${opts.reason}. Please confirm this order manually.`
-      : opts.orderId
-        ? `Order ID: ${opts.orderId}`
-        : "";
+  const shippingLine =
+    shippingCharge === 0
+      ? "FREE (Online Payment)"
+      : `₹${shippingCharge} (${isCod ? "Cash on Delivery" : "Prepaid"})`;
 
-    const advanceLine =
-      isCod && !IS_WHATSAPP ? `- Advance attempted: ₹${gatewayCodAdvance}\n` : "";
+  const customAddonLines = selectedCustomAddons
+    .map((a) => `Add-on: ${a.title} (+₹${a.price})\n`)
+    .join("");
 
-    const socksLine = freeSocksOffer ? `- Free Flame Socks included\n` : "";
+  const advanceLine =
+    isCod && !IS_WHATSAPP ? `Advance attempted: ₹${gatewayCodAdvance}\n` : "";
 
-    return `*ORDER CONFIRMATION – ${title}*
-${headerLine}
+  return `*${title}*\n\n${headerLine}${pairs.join("\n\n")}
 
-*CUSTOMER INFORMATION*
+*CUSTOMER DETAILS*
 Name: ${customerDetails.name}
-Instagram ID: ${customerDetails.instagramId || "N/A"}
+Instagram: ${customerDetails.instagramId || "N/A"}
 Address: ${customerDetails.address}
 District: ${customerDetails.district}
 State: ${customerDetails.state}
 Pincode: ${customerDetails.pincode}
 Landmark: ${customerDetails.landmark || "N/A"}
-Phone 1: ${customerDetails.contact1}
-Alternative Phone 2: ${customerDetails.contact2 || "N/A"}
+Contact No.1: ${customerDetails.contact1}
+Contact No.2: ${customerDetails.contact2 || "N/A"}
 
-*PRODUCT DETAILS*
-
-${pairLines.join("\n\n")}
-
-*PAYMENT SUMMARY*
-- Product Price: ₹${subtotal}
-${cleanerCharge > 0 ? `- Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}${socksLine}- Shipping: ${shippingLine}
-${advanceLine}
-*Total Amount Payable: ₹${totalAmount}✅*`.trim();
-  };
+*ORDER SUMMARY*
+Base Price: ₹${subtotal}
+${freeSocksOffer ? "Offer: Free Flame Socks\n" : ""}${cleanerCharge > 0 ? `Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}Shipping: ${shippingLine}
+${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.label}\n` : ""}*GRAND TOTAL: ₹${totalAmount}*`.trim();
+};
 
   const redirectToWhatsAppFallback = (reason: string) => {
     // Order wasn't confirmed by Razorpay, so this is a custom event, not

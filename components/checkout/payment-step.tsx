@@ -35,6 +35,7 @@ export function PaymentStep({
   onlineDeliveryLabel,
   codDeliveryLabel,
   codAdvance,
+  isWhatsApp = false,
   onContinue,
 }: {
   offerType: OfferType;
@@ -52,6 +53,8 @@ export function PaymentStep({
   onlineDeliveryLabel: string;
   codDeliveryLabel: string;
   codAdvance: number;
+  /** WhatsApp checkout mode: no online advance, COD is paid fully on delivery */
+  isWhatsApp?: boolean;
   onContinue: () => void;
 }) {
   const onlineShipping = getBaseShipping(offerType, "online");
@@ -214,7 +217,9 @@ export function PaymentStep({
                   Arrives {codDeliveryLabel}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  ₹{codAdvance} advance now, rest on delivery
+                  {isWhatsApp
+                    ? "Pay when your order arrives"
+                    : `₹${codAdvance} advance now, rest on delivery`}
                 </p>
               </div>
             </label>
@@ -224,7 +229,9 @@ export function PaymentStep({
             <p className="text-xs text-muted-foreground mt-2.5">
               Outside Kerala: +₹{outsideKeralaExtra} shipping, applied when you
               choose your state.
-              {offerType === "one-pair" && shippingMethod === "cod"
+              {!isWhatsApp &&
+              offerType === "one-pair" &&
+              shippingMethod === "cod"
                 ? ` COD advance also becomes ₹${codAdvance + outsideKeralaExtra}.`
                 : ""}
             </p>

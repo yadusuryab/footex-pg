@@ -47,6 +47,13 @@ const SITE_ORIGIN = "https://footex.in";
 
 const RAZORPAY_SRC = "https://checkout.razorpay.com/v1/checkout.js";
 
+// One codebase, two deployments:
+//   footex.in        -> NEXT_PUBLIC_CHECKOUT_MODE unset (Razorpay gateway)
+//   offer.footex.in  -> NEXT_PUBLIC_CHECKOUT_MODE=whatsapp (WhatsApp order)
+// NEXT_PUBLIC_ vars are inlined at build time, so each deployment needs
+// its own env value (and its own build).
+const IS_WHATSAPP = process.env.NEXT_PUBLIC_CHECKOUT_MODE === "whatsapp";
+
 const REQUIRED_FIELDS = [
   "name",
   "contact1",
@@ -118,8 +125,9 @@ export default function CheckoutPage() {
   const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
-  // Preload Razorpay so it's usually ready before the click
+  // Preload Razorpay so it's usually ready before the click (gateway mode only)
   useEffect(() => {
+    if (IS_WHATSAPP) return;
     loadRazorpay();
   }, []);
 
@@ -180,8 +188,9 @@ export default function CheckoutPage() {
   }, [currentStep]);
 
   // Warn before closing/refreshing the tab while a payment is in progress
+  // (gateway only: the WhatsApp handoff is a quick redirect)
   useEffect(() => {
-    if (!isLoading) return;
+    if (IS_WHATSAPP || !isLoading) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
@@ -255,12 +264,13 @@ export default function CheckoutPage() {
   const totalAmount =
     subtotal + shippingCharge + cleanerCharge + customAddonsCharge;
 
-  // COD advance: one pair = COD shipping (₹150 Kerala / ₹200 outside),
-  // two pair = flat ₹300. Same helper the server uses.
+  // COD advance (gateway only): one pair = COD shipping (₹150 Kerala / ₹200
+  // outside), two pair = flat ₹300. Same helper the server uses.
+  // WhatsApp mode has no online payment, so there is no advance.
   const isCod = shippingMethod === "cod";
-  const codAdvance = getCodAdvance(offerType, customerDetails.state);
-  const paymentAmount = isCod ? codAdvance : totalAmount;
-  const remainingAmount = isCod ? totalAmount - codAdvance : 0;
+  const gatewayCodAdvance = getCodAdvance(offerType, customerDetails.state);
+  const codAdvance = IS_WHATSAPP ? 0 : gatewayCodAdvance;
+  const remainingAmount = isCod && !IS_WHATSAPP ? totalAmount - codAdvance : 0;
 
   const onlineDelivery = getExpectedDelivery(
     ONLINE_DELIVERY_MIN_DAYS,
@@ -333,8 +343,6 @@ export default function CheckoutPage() {
     !isOnePair && !!mainProduct?.buyOneGetOne && !!freeProduct;
 
   // Shared shape for Meta Pixel content params, built from cart contents.
-  // Used only for the Purchase event, fired on confirmed Razorpay
-  // payment success below.
   const buildPixelPayload = () => {
     const ids = [mainProduct?._id].filter(Boolean) as string[];
     if (hasFreePair && freeProduct?._id) ids.push(freeProduct._id);
@@ -347,14 +355,19 @@ export default function CheckoutPage() {
     };
   };
 
-  const buildWhatsAppMessage = (reason: string) => {
+  // reason  -> gateway failure fallback (order not confirmed, manual check)
+  // orderId -> WhatsApp-mode order already saved in Sanity
+  const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : SITE_ORIGIN;
+
     let pairLines = [
-      `*Selected Pair :* ${SITE_ORIGIN}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
+      `*Selected Pair :* ${origin}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
     ];
     if (hasFreePair && freeProduct) {
       pairLines = [
-        `*PAIR 1 :* ${SITE_ORIGIN}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
-        `*PAIR 2 :* ${SITE_ORIGIN}/p/${freeProduct._id}\nSize: ${freeProduct.selectedSize || "N/A"}`,
+        `*PAIR 1 :* ${origin}/p/${mainProduct?._id}\nSize: ${mainProduct?.selectedSize || "N/A"}`,
+        `*PAIR 2 :* ${origin}/p/${freeProduct._id}\nSize: ${freeProduct.selectedSize || "N/A"}`,
       ];
     }
 
@@ -369,8 +382,19 @@ export default function CheckoutPage() {
       .map((a) => `- Add-on: ${a.title} (+₹${a.price})\n`)
       .join("");
 
+    const headerLine = opts.reason
+      ? `⚠️ ${opts.reason}. Please confirm this order manually.`
+      : opts.orderId
+        ? `Order ID: ${opts.orderId}`
+        : "";
+
+    const advanceLine =
+      isCod && !IS_WHATSAPP ? `- Advance attempted: ₹${gatewayCodAdvance}\n` : "";
+
+    const socksLine = freeSocksOffer ? `- Free Flame Socks included\n` : "";
+
     return `*ORDER CONFIRMATION – ${title}*
-⚠️ ${reason}. Please confirm this order manually.
+${headerLine}
 
 *CUSTOMER INFORMATION*
 Name: ${customerDetails.name}
@@ -389,8 +413,8 @@ ${pairLines.join("\n\n")}
 
 *PAYMENT SUMMARY*
 - Product Price: ₹${subtotal}
-${cleanerCharge > 0 ? `- Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}- Shipping: ${shippingLine}
-${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
+${cleanerCharge > 0 ? `- Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}${socksLine}- Shipping: ${shippingLine}
+${advanceLine}
 *Total Amount Payable: ₹${totalAmount}✅*`.trim();
   };
 
@@ -403,7 +427,7 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
       reason,
     });
 
-    const message = buildWhatsAppMessage(reason);
+    const message = buildWhatsAppMessage({ reason });
     window.open(
       `https://wa.me/${site.phone}?text=${encodeURIComponent(message)}`,
       "_blank",
@@ -419,7 +443,27 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
     setCurrentStep("details");
   };
 
-  // Step 1: validate, then show the alert popup
+  // Server pricing needs only identifiers + options; it re-reads all prices.
+  const buildLines = () => {
+    const lines = [
+      {
+        productId: mainProduct._id,
+        selectedSize: mainProduct.selectedSize,
+        isFreeItem: false,
+      },
+    ];
+    if (hasFreePair && freeProduct) {
+      lines.push({
+        productId: freeProduct._id,
+        selectedSize: freeProduct.selectedSize,
+        isFreeItem: true,
+      });
+    }
+    return lines;
+  };
+
+  // Step 1: validate, then either place the WhatsApp order or show the
+  // pay-alert popup (gateway)
   const handlePayClick = () => {
     setTouched((prev) => {
       const next = { ...prev };
@@ -430,10 +474,54 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
     });
 
     if (!isFormValid) return;
-    setShowPayAlert(true);
+
+    if (IS_WHATSAPP) {
+      handleWhatsAppOrder();
+    } else {
+      setShowPayAlert(true);
+    }
   };
 
-  // Step 2: runs after the user confirms the popup
+  // ---- WhatsApp flow: save order in Sanity, then open WhatsApp ----
+  const handleWhatsAppOrder = async () => {
+    setIsLoading(true);
+    setFormErrors([]);
+
+    try {
+      const res = await fetch("/api/checkout/whatsapp-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offerType,
+          lines: buildLines(),
+          customerDetails,
+          shippingMethod,
+          addShoeCleaner: shoeCleanerAddon && addShoeCleaner,
+          customAddonKeys: selectedAddonKeys,
+          freeSocksOffer,
+          expectedDeliveryLabel: activeDelivery.label,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Could not create order");
+
+      fbTrackCustom("WhatsAppOrderCreated", {
+        ...buildPixelPayload(),
+        value: data.totalAmount ?? totalAmount,
+      });
+
+      const message = buildWhatsAppMessage({ orderId: data.humanOrderId });
+      localStorage.removeItem("cart");
+      // Navigate (not window.open): after an await, popups get blocked on iOS
+      window.location.href = `https://wa.me/${site.phone}?text=${encodeURIComponent(message)}`;
+    } catch (e: any) {
+      setIsLoading(false);
+      setFormErrors([e?.message || "Failed to create order. Please try again."]);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  // ---- Gateway flow: runs after the user confirms the popup ----
   const handleRazorpayPayment = async () => {
     setIsLoading(true);
     setFormErrors([]);
@@ -445,28 +533,12 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
     }
 
     try {
-      // Send only identifiers + selected options — server computes money.
-      const lines = [
-        {
-          productId: mainProduct._id,
-          selectedSize: mainProduct.selectedSize,
-          isFreeItem: false,
-        },
-      ];
-      if (hasFreePair && freeProduct) {
-        lines.push({
-          productId: freeProduct._id,
-          selectedSize: freeProduct.selectedSize,
-          isFreeItem: true,
-        });
-      }
-
       const createRes = await fetch("/api/checkout/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           offerType, // server uses this to pick the base price
-          lines,
+          lines: buildLines(),
           customerDetails, // server validates state for the outside-Kerala charge
           shippingMethod,
           addShoeCleaner: shoeCleanerAddon && addShoeCleaner,
@@ -545,12 +617,19 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
   if (!cartItems.length || !mainProduct) {
     return <EmptyCart isInvalid={cartItems.length > 0} />;
   }
+
+  const ctaLabel = IS_WHATSAPP
+    ? `Order via WhatsApp — ₹${totalAmount}`
+    : isCod
+      ? `Pay ₹${codAdvance} advance`
+      : `Pay now — ₹${totalAmount}`;
+
   return (
     <main className="container mx-auto px-4 max-w-2xl min-h-screen pb-32">
       <div className="py-6">
         <StepProgress currentStep={currentStep} />
 
-        {isLoading && (
+        {!IS_WHATSAPP && isLoading && (
           <Alert className="mb-4 rounded-xl border-amber-400 bg-amber-50 text-amber-900">
             <AlertTriangle className="h-4 w-4 !text-amber-600" />
             <AlertDescription className="font-medium">
@@ -590,6 +669,7 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
             onlineDeliveryLabel={onlineDelivery.label}
             codDeliveryLabel={codDelivery.label}
             codAdvance={codAdvance}
+            isWhatsApp={IS_WHATSAPP}
             onContinue={goToDetailsStep}
           />
         ) : (
@@ -624,7 +704,7 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
           totalAmount={totalAmount}
         />
 
-        {isCod && (
+        {isCod && !IS_WHATSAPP && (
           <p className="text-xs text-muted-foreground mt-3 text-center">
             ₹{codAdvance} advance now, ₹{remainingAmount} on delivery
           </p>
@@ -637,16 +717,17 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
             <Button
               onClick={handlePayClick}
               disabled={isLoading}
-              className="w-full h-12 text-sm font-medium rounded-md flex items-center gap-2"
+              className={`w-full h-12 text-sm font-medium rounded-md flex items-center gap-2 ${
+                IS_WHATSAPP ? "bg-[#25D366] hover:bg-[#1ebe5b] text-white" : ""
+              }`}
             >
               {isLoading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Processing...
+                  <Loader2 className="h-4 w-4 animate-spin" />{" "}
+                  {IS_WHATSAPP ? "Preparing order..." : "Processing..."}
                 </>
-              ) : isCod ? (
-                `Pay ₹${codAdvance} advance`
               ) : (
-                `Pay now — ₹${totalAmount}`
+                ctaLabel
               )}
             </Button>
             {!isFormValid && (
@@ -654,61 +735,67 @@ ${isCod ? `- Advance attempted: ₹${codAdvance}\n` : ""}
                 Fill all required fields to continue
               </p>
             )}
-            <p className="text-xs text-center font-medium text-amber-700 mt-2">
-              ⚠️ Don&apos;t close or leave this page until payment is complete
-              and you see the confirmation.
-            </p>
+            {!IS_WHATSAPP && (
+              <p className="text-xs text-center font-medium text-amber-700 mt-2">
+                ⚠️ Don&apos;t close or leave this page until payment is
+                complete and you see the confirmation.
+              </p>
+            )}
             <p className="text-xs text-center text-muted-foreground mt-1">
-              Secure payment via Razorpay · Estimated delivery{" "}
-              {activeDelivery.label}
+              {IS_WHATSAPP
+                ? "You'll be redirected to WhatsApp to confirm"
+                : "Secure payment via Razorpay"}{" "}
+              · Estimated delivery {activeDelivery.label}
             </p>
           </div>
         </div>
       )}
 
-      <AlertDialog open={showPayAlert} onOpenChange={setShowPayAlert}>
-        <AlertDialogContent className="max-w-sm rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-amber-600" />
-              Important before you pay
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-left">
-                <p>
-                  Do <strong>not</strong> close, refresh or go back until you
-                  see the <strong>order confirmation page</strong>.
-                </p>
-                <ul className="list-disc list-inside space-y-1">
-                  <li>
-                    Switching UPI apps is fine, but return to this page after
-                    paying.
-                  </li>
-                  <li>
-                    Your order is confirmed only after the confirmation page
-                    appears.
-                  </li>
-                  <li>
-                    If money is deducted and you don&apos;t see it, WhatsApp us
-                    with your payment screenshot.
-                  </li>
-                </ul>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2 sm:gap-2">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setShowPayAlert(false);
-                handleRazorpayPayment();
-              }}
-            >
-              I understand, continue
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {!IS_WHATSAPP && (
+        <AlertDialog open={showPayAlert} onOpenChange={setShowPayAlert}>
+          <AlertDialogContent className="max-w-sm rounded-2xl">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-600" />
+                Important before you pay
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2 text-sm text-left">
+                  <p>
+                    Do <strong>not</strong> close, refresh or go back until you
+                    see the <strong>order confirmation page</strong>.
+                  </p>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>
+                      Switching UPI apps is fine, but return to this page after
+                      paying.
+                    </li>
+                    <li>
+                      Your order is confirmed only after the confirmation page
+                      appears.
+                    </li>
+                    <li>
+                      If money is deducted and you don&apos;t see it, WhatsApp
+                      us with your payment screenshot.
+                    </li>
+                  </ul>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="gap-2 sm:gap-2">
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  setShowPayAlert(false);
+                  handleRazorpayPayment();
+                }}
+              >
+                I understand, continue
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </main>
   );
 }

@@ -767,7 +767,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
               <span className="text-foreground/80">
                 I agree to the{" "}
                 <a
-                  href="/terms-and-conditions"
+                  href="/T&C"
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}

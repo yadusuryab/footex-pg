@@ -15,6 +15,9 @@ import {
   Check,
   MessageCircle,
   User,
+  Copy,
+  Gift,
+  Sparkles,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -39,7 +42,7 @@ interface OrderItem {
   size?: string;
   price: number;
   isFreeItem?: boolean;
-  imageUrl?: string;
+  imageUrl?: string | null;
 }
 
 interface Order {
@@ -92,7 +95,6 @@ function isPaid(order: Order) {
 }
 
 // WhatsApp needs country code + number, digits only.
-// site.social.whatsapp is "9656060874" (10 digits), so we prefix 91 (India).
 function getWhatsAppNumber() {
   const digits = String(site.social?.whatsapp ?? site.phone ?? "").replace(
     /\D/g,
@@ -109,6 +111,10 @@ function formatDate(iso: string) {
   });
 }
 
+function formatPrice(n: number) {
+  return `₹${Number(n ?? 0).toLocaleString("en-IN")}`;
+}
+
 // Product links: https://footex.in/p/<productId>
 const SITE_URL = "https://footex.in";
 const PRODUCT_PATH = "/p/";
@@ -123,6 +129,14 @@ function productPath(item: OrderItem) {
 function productUrl(item: OrderItem) {
   const path = productPath(item);
   return path ? `${SITE_URL}${path}` : null;
+}
+
+// Resize Sanity CDN images on the fly (smaller, faster, sharper on retina).
+function sizedImage(url: string, size: number) {
+  if (!url.includes("cdn.sanity.io")) return url;
+  const px = size * 2; // 2x for retina screens
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}w=${px}&h=${px}&fit=crop&auto=format&q=80`;
 }
 
 // Builds a wa.me link with the order details pre-filled as the message.
@@ -170,6 +184,125 @@ function Perforation() {
   );
 }
 
+// Product thumbnail with graceful fallback if the image is missing or broken.
+function ProductThumb({
+  item,
+  size,
+  className = "",
+}: {
+  item: OrderItem;
+  size: number;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const showImage = item.imageUrl && !failed;
+
+  return (
+    <div
+      className={`relative shrink-0 overflow-hidden rounded-lg border bg-muted ${className}`}
+      style={{ width: size, height: size }}
+    >
+      {showImage ? (
+        <img
+          src={sizedImage(item.imageUrl as string, size)}
+          alt={item.productName}
+          width={size}
+          height={size}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center">
+          <Package className="h-1/3 w-1/3 text-muted-foreground" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Overlapping stack of product images shown in the collapsed order header.
+function ThumbStack({ items }: { items: OrderItem[] }) {
+  const visible = items.slice(0, 3);
+  const extra = items.length - visible.length;
+
+  return (
+    <div className="flex items-center shrink-0">
+      {visible.map((item, i) => (
+        <ProductThumb
+          key={i}
+          item={item}
+          size={44}
+          className={`ring-2 ring-card ${i > 0 ? "-ml-4" : ""}`}
+        />
+      ))}
+      {extra > 0 && (
+        <div className="-ml-4 flex h-11 w-11 items-center justify-center rounded-lg border bg-muted text-xs font-medium text-muted-foreground ring-2 ring-card">
+          +{extra}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CopyOrderId({ id }: { id: string }) {
+  const [done, setDone] = useState(false);
+
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label="Copy order ID"
+      onClick={(e) => {
+        e.stopPropagation();
+        navigator.clipboard.writeText(id);
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          navigator.clipboard.writeText(id);
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        }
+      }}
+      className="inline-flex cursor-pointer items-center text-muted-foreground transition-colors hover:text-foreground"
+    >
+      {done ? (
+        <Check className="h-3.5 w-3.5" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" />
+      )}
+    </span>
+  );
+}
+
+function PriceRow({
+  label,
+  value,
+  strong,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
+  return (
+    <div
+      className={`flex items-center justify-between ${
+        strong
+          ? "text-sm font-semibold text-foreground"
+          : "text-xs text-muted-foreground"
+      }`}
+    >
+      <span>{label}</span>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  );
+}
+
 function TrackOrderContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -211,7 +344,6 @@ function TrackOrderContent() {
   }
 
   // Auto-run a search if the page was opened with ?phone=... in the URL
-  // (e.g. a shared tracking link).
   useEffect(() => {
     const initial = searchParams.get("phone");
     if (initial && /^\d{10}$/.test(initial)) {
@@ -240,7 +372,7 @@ function TrackOrderContent() {
           <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-foreground">
             Where's my order?
           </h1>
-          <p className="text-muted-foreground text-[15px] leading-relaxed  max-w-md">
+          <p className="text-muted-foreground text-[15px] leading-relaxed max-w-md">
             Enter the phone number you used at checkout. We'll pull up every
             order tied to it.
           </p>
@@ -292,9 +424,20 @@ function TrackOrderContent() {
         </div>
 
         {loading && (
-          <div className="mt-8 space-y-3">
-            <Skeleton className="h-20 w-full rounded-lg" />
-            <Skeleton className="h-20 w-full rounded-lg" />
+          <div className="mt-8 space-y-3" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div
+                key={i}
+                className="flex items-center gap-4 rounded-lg border bg-card p-5"
+              >
+                <Skeleton className="h-11 w-11 rounded-lg" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-28" />
+                </div>
+                <Skeleton className="h-6 w-20 rounded-full" />
+              </div>
+            ))}
           </div>
         )}
 
@@ -346,6 +489,7 @@ function TrackOrderContent() {
                 const delivered =
                   order.fulfillmentStatus?.toLowerCase() === "delivered";
                 const idx = stepIndex(order.fulfillmentStatus);
+                const pairCount = order.items.length;
 
                 return (
                   <AccordionItem
@@ -355,19 +499,20 @@ function TrackOrderContent() {
                   >
                     <Card className="border-0 shadow-none py-0 gap-0">
                       <AccordionTrigger className="px-5 py-4 hover:no-underline [&>svg]:shrink-0">
-                        <div className="flex items-center justify-between w-full pr-2">
-                          <div className="text-left">
-                            <p className="text-sm font-semibold text-foreground">
-                              Order {order.orderId}
+                        <div className="flex items-center gap-4 w-full pr-2">
+                          <ThumbStack items={order.items} />
+
+                          <div className="text-left flex-1 min-w-0">
+                            <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                              <span className="truncate">
+                                Order {order.orderId}
+                              </span>
+                              <CopyOrderId id={order.orderId} />
                             </p>
-                            {order.customerName && (
-                              <p className="text-xs text-foreground/80 mt-0.5">
-                                {order.customerName}
-                              </p>
-                            )}
                             <p className="text-xs text-muted-foreground mt-0.5">
-                              {formatDate(order.createdAt)} · ₹
-                              {order.totalAmount}
+                              {formatDate(order.createdAt)} ·{" "}
+                              {pairCount === 1 ? "1 pair" : `${pairCount} pairs`}{" "}
+                              · {formatPrice(order.totalAmount)}
                             </p>
                           </div>
 
@@ -378,7 +523,7 @@ function TrackOrderContent() {
                             )}
                             className={`${
                               delivered || cancelled ? "-rotate-3 border-2" : ""
-                            } capitalize`}
+                            } capitalize shrink-0`}
                           >
                             {order.fulfillmentStatus}
                           </Badge>
@@ -440,7 +585,7 @@ function TrackOrderContent() {
                             </div>
                           )}
 
-                          {order.expectedDeliveryLabel && !cancelled && (
+                          {order.expectedDeliveryLabel && !cancelled && !delivered && (
                             <p className="text-xs text-muted-foreground mt-4">
                               Expected delivery:{" "}
                               <span className="text-foreground font-medium">
@@ -451,48 +596,104 @@ function TrackOrderContent() {
 
                           <Perforation />
 
-                          <div className="space-y-3">
-                            {order.items.map((item, i) => (
-                              <div key={i} className="flex items-center gap-3">
-                                {item.imageUrl && (
-                                  <img
-                                    src={item.imageUrl}
-                                    alt={item.productName}
-                                    className="h-12 w-12 rounded-md object-cover bg-muted border"
-                                  />
-                                )}
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-sm text-foreground truncate">
-                                    {productPath(item) ? (
-                                      <a
-                                        href={productPath(item)!}
-                                        className="hover:underline"
-                                      >
-                                        {item.productName}
-                                      </a>
-                                    ) : (
-                                      item.productName
-                                    )}
-                                    {item.isFreeItem && (
-                                      <Badge
-                                        variant="secondary"
-                                        className="ml-1.5 text-[10px]"
-                                      >
-                                        Free
-                                      </Badge>
-                                    )}
-                                  </p>
-                                  {item.size && (
-                                    <p className="text-xs text-muted-foreground">
-                                      Size {item.size}
-                                    </p>
+                          {/* Items with product images */}
+                          <div className="space-y-4">
+                            {order.items.map((item, i) => {
+                              const path = productPath(item);
+                              const thumb = <ProductThumb item={item} size={72} />;
+
+                              return (
+                                <div key={i} className="flex items-center gap-4">
+                                  {path ? (
+                                    <a
+                                      href={path}
+                                      aria-label={`View ${item.productName}`}
+                                      className="shrink-0 rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    >
+                                      {thumb}
+                                    </a>
+                                  ) : (
+                                    thumb
                                   )}
+
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium text-foreground leading-snug line-clamp-2">
+                                      {path ? (
+                                        <a href={path} className="hover:underline">
+                                          {item.productName}
+                                        </a>
+                                      ) : (
+                                        item.productName
+                                      )}
+                                    </p>
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                      {item.size && (
+                                        <Badge
+                                          variant="outline"
+                                          className="text-[10px] font-normal"
+                                        >
+                                          Size {item.size}
+                                        </Badge>
+                                      )}
+                                      {item.isFreeItem && (
+                                        <Badge
+                                          variant="secondary"
+                                          className="text-[10px]"
+                                        >
+                                          Free
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <p className="text-sm font-medium text-foreground shrink-0 tabular-nums">
+                                    {item.isFreeItem
+                                      ? "₹0"
+                                      : formatPrice(item.price)}
+                                  </p>
                                 </div>
-                                <p className="text-sm text-muted-foreground shrink-0">
-                                  ₹{item.price}
-                                </p>
-                              </div>
-                            ))}
+                              );
+                            })}
+                          </div>
+
+                          {(order.shoeCleanerAddon || order.freeSocksOffer) && (
+                            <div className="mt-4 flex flex-wrap gap-2">
+                              {order.shoeCleanerAddon && (
+                                <Badge variant="secondary" className="gap-1">
+                                  <Sparkles className="h-3 w-3" />
+                                  Shoe cleaner included
+                                </Badge>
+                              )}
+                              {order.freeSocksOffer && (
+                                <Badge variant="secondary" className="gap-1">
+                                  <Gift className="h-3 w-3" />
+                                  Free socks included
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+
+                          <Perforation />
+
+                          {/* Price breakdown */}
+                          <div className="space-y-2">
+                            <PriceRow
+                              label="Subtotal"
+                              value={formatPrice(order.subtotal)}
+                            />
+                            <PriceRow
+                              label="Shipping"
+                              value={
+                                order.shippingCharge > 0
+                                  ? formatPrice(order.shippingCharge)
+                                  : "Free"
+                              }
+                            />
+                            <PriceRow
+                              label="Total paid"
+                              value={formatPrice(order.totalAmount)}
+                              strong
+                            />
                           </div>
 
                           <Perforation />

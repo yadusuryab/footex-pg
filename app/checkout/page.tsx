@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -14,7 +14,16 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Info,
+  Loader2,
+  Lock,
+  MessageCircle,
+  ShieldCheck,
+  Truck,
+} from "lucide-react";
 import { CustomerDetailsForm } from "@/components/checkout/checkout-form";
 import { site } from "@/lib/site-config";
 import { client } from "@/sanityClient";
@@ -118,6 +127,11 @@ export default function CheckoutPage() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [orderDate] = useState<Date>(() => new Date());
   const [showPayAlert, setShowPayAlert] = useState(false);
+
+  // Terms & Conditions must be ticked before an order can be placed
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsError, setTermsError] = useState(false);
+  const termsRef = useRef<HTMLInputElement>(null);
 
   const [freeSocksOffer, setFreeSocksOffer] = useState(false);
   const [shoeCleanerAddon, setShoeCleanerAddon] = useState(false);
@@ -357,39 +371,39 @@ export default function CheckoutPage() {
 
   // reason  -> gateway failure fallback (order not confirmed, manual check)
   // orderId -> WhatsApp-mode order already saved in Sanity
-const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
-  const origin =
-    typeof window !== "undefined" ? window.location.origin : SITE_ORIGIN;
+  const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : SITE_ORIGIN;
 
-  const pairBlock = (n: number, p: any) => {
-    const extra = Math.max(0, (p?.price || BASE_PRICE) - BASE_PRICE);
-    return `*PAIR ${n}*\nProduct: ${p?.productName?.toUpperCase() || "Unknown"}\nSize: ${p?.selectedSize || "N/A"}\nExtra: ₹${extra}\nLink: ${origin}/p/${p?._id}`;
-  };
+    const pairBlock = (n: number, p: any) => {
+      const extra = Math.max(0, (p?.price || BASE_PRICE) - BASE_PRICE);
+      return `*PAIR ${n}*\nProduct: ${p?.productName?.toUpperCase() || "Unknown"}\nSize: ${p?.selectedSize || "N/A"}\nExtra: ₹${extra}\nLink: ${origin}/p/${p?._id}`;
+    };
 
-  const pairs = [pairBlock(1, mainProduct)];
-  if (hasFreePair && freeProduct) pairs.push(pairBlock(2, freeProduct));
+    const pairs = [pairBlock(1, mainProduct)];
+    if (hasFreePair && freeProduct) pairs.push(pairBlock(2, freeProduct));
 
-  const title = isOnePair ? "1 PAIR SHOES ORDER" : "2 PAIR SHOES ORDER";
+    const title = isOnePair ? "1 PAIR SHOES ORDER" : "2 PAIR SHOES ORDER";
 
-  const headerLine = opts.reason
-    ? `⚠️ ${opts.reason}. Please confirm this order manually.\n\n`
-    : opts.orderId
-      ? `Order ID: ${opts.orderId}\n\n`
-      : "";
+    const headerLine = opts.reason
+      ? `⚠️ ${opts.reason}. Please confirm this order manually.\n\n`
+      : opts.orderId
+        ? `Order ID: ${opts.orderId}\n\n`
+        : "";
 
-  const shippingLine =
-    shippingCharge === 0
-      ? "FREE (Online Payment)"
-      : `₹${shippingCharge} (${isCod ? "Cash on Delivery" : "Prepaid"})`;
+    const shippingLine =
+      shippingCharge === 0
+        ? "FREE (Online Payment)"
+        : `₹${shippingCharge} (${isCod ? "Cash on Delivery" : "Prepaid"})`;
 
-  const customAddonLines = selectedCustomAddons
-    .map((a) => `Add-on: ${a.title} (+₹${a.price})\n`)
-    .join("");
+    const customAddonLines = selectedCustomAddons
+      .map((a) => `Add-on: ${a.title} (+₹${a.price})\n`)
+      .join("");
 
-  const advanceLine =
-    isCod && !IS_WHATSAPP ? `Advance attempted: ₹${gatewayCodAdvance}\n` : "";
+    const advanceLine =
+      isCod && !IS_WHATSAPP ? `Advance attempted: ₹${gatewayCodAdvance}\n` : "";
 
-  return `*${title}*\n\n${headerLine}${pairs.join("\n\n")}
+    return `*${title}*\n\n${headerLine}${pairs.join("\n\n")}
 
 *CUSTOMER DETAILS*
 Name: ${customerDetails.name}
@@ -406,7 +420,7 @@ Contact No.2: ${customerDetails.contact2 || "N/A"}
 Base Price: ₹${subtotal}
 ${freeSocksOffer ? "Offer: Free Flame Socks\n" : ""}${cleanerCharge > 0 ? `Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}Shipping: ${shippingLine}
 ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.label}\n` : ""}*GRAND TOTAL: ₹${totalAmount}*`.trim();
-};
+  };
 
   const redirectToWhatsAppFallback = (reason: string) => {
     // Order wasn't confirmed by Razorpay, so this is a custom event, not
@@ -452,8 +466,8 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
     return lines;
   };
 
-  // Step 1: validate, then either place the WhatsApp order or show the
-  // pay-alert popup (gateway)
+  // Step 1: validate, check terms, then either place the WhatsApp order or
+  // show the pay-alert popup (gateway)
   const handlePayClick = () => {
     setTouched((prev) => {
       const next = { ...prev };
@@ -464,6 +478,13 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
     });
 
     if (!isFormValid) return;
+
+    // Gentle nudge instead of blocking the button: highlight the checkbox
+    if (!acceptedTerms) {
+      setTermsError(true);
+      termsRef.current?.focus();
+      return;
+    }
 
     if (IS_WHATSAPP) {
       handleWhatsAppOrder();
@@ -615,7 +636,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
       : `Pay now — ₹${totalAmount}`;
 
   return (
-    <main className="container mx-auto px-4 max-w-2xl min-h-screen pb-32">
+    <main className="container mx-auto px-4 max-w-2xl min-h-screen pb-64">
       <div className="py-6">
         <StepProgress currentStep={currentStep} />
 
@@ -702,41 +723,130 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
       </div>
 
       {currentStep === "details" && (
-        <div className="fixed bottom-0 left-0 right-0 bg-background/95 backdrop-blur border-t py-2">
-          <div className="container mx-auto px-4 max-w-2xl">
+        <div className="fixed bottom-0 inset-x-0 z-40 border-t bg-background/90 backdrop-blur-xl shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.15)]">
+          <div className="container mx-auto max-w-2xl px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {/* Terms & Conditions */}
+            <label
+              htmlFor="accept-terms"
+              className={`group flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-[13px] leading-snug transition-all duration-200 ${
+                termsError && !acceptedTerms
+                  ? "border-amber-300 bg-amber-50 ring-4 ring-amber-100"
+                  : acceptedTerms
+                    ? "border-emerald-200 bg-emerald-50/60"
+                    : "border-border bg-muted/40 hover:bg-muted/70"
+              }`}
+            >
+              <input
+                id="accept-terms"
+                ref={termsRef}
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(e) => {
+                  setAcceptedTerms(e.target.checked);
+                  if (e.target.checked) setTermsError(false);
+                }}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-all duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-black/60 ${
+                  acceptedTerms
+                    ? "border-black bg-black text-white scale-105"
+                    : termsError
+                      ? "border-amber-400 bg-white"
+                      : "border-neutral-300 bg-white group-hover:border-neutral-400"
+                }`}
+              >
+                <Check
+                  className={`h-3.5 w-3.5 transition-all duration-200 ${
+                    acceptedTerms ? "scale-100 opacity-100" : "scale-50 opacity-0"
+                  }`}
+                  strokeWidth={3}
+                />
+              </span>
+              <span className="text-foreground/80">
+                I agree to the{" "}
+                <a
+                  href="/terms-and-conditions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-semibold text-foreground underline decoration-foreground/30 underline-offset-2 transition-colors hover:decoration-foreground"
+                >
+                  Terms &amp; Conditions
+                </a>
+              </span>
+            </label>
+
+            {termsError && !acceptedTerms && (
+              <p className="mt-1.5 flex items-center gap-1.5 px-1 text-xs font-medium text-amber-700">
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                Almost there! Tick the box above to place your order.
+              </p>
+            )}
+
+            {/* Primary action */}
             <Button
               onClick={handlePayClick}
               disabled={isLoading}
-              className={`w-full h-12 text-sm font-medium rounded-md flex items-center gap-2 ${
-                IS_WHATSAPP ? "bg-[#25D366] hover:bg-[#1ebe5b] text-white" : ""
+              className={`mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-semibold tracking-tight  transition-all duration-200 active:scale-[0.98] ${
+                IS_WHATSAPP
+                  ? "bg-[#25D366] text-white shadow-[#25D366]/30 hover:bg-[#1ebe5b]"
+                  : "shadow-black/20"
               }`}
             >
               {isLoading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />{" "}
+                  <Loader2 className="h-4 w-4 animate-spin" />
                   {IS_WHATSAPP ? "Preparing order..." : "Processing..."}
                 </>
               ) : (
-                ctaLabel
+                <>
+                  {IS_WHATSAPP ? (
+                    <MessageCircle className="h-4 w-4" />
+                  ) : (
+                    <Lock className="h-4 w-4" />
+                  )}
+                  {ctaLabel}
+                </>
               )}
             </Button>
+
             {!isFormValid && (
-              <p className="text-xs text-center text-red-500 mt-2">
+              <p className="mt-2 flex items-center justify-center gap-1.5 text-xs font-medium text-rose-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
                 Fill all required fields to continue
               </p>
             )}
+
+            {/* Reassurance */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                {IS_WHATSAPP ? (
+                  <MessageCircle className="h-3 w-3" />
+                ) : (
+                  <ShieldCheck className="h-3 w-3" />
+                )}
+                {IS_WHATSAPP
+                  ? "Confirm on WhatsApp"
+                  : "Secure payment via Razorpay"}
+              </span>
+              <span className="h-1 w-1 rounded-full bg-border" />
+              <span className="inline-flex items-center gap-1">
+                <Truck className="h-3 w-3" />
+                Delivery {activeDelivery.label}
+              </span>
+            </div>
+
             {!IS_WHATSAPP && (
-              <p className="text-xs text-center font-medium text-amber-700 mt-2">
-                ⚠️ Don&apos;t close or leave this page until payment is
-                complete and you see the confirmation.
+              <p className="mt-2 flex items-start justify-center gap-1.5 rounded-lg bg-amber-50/70 px-3 py-1.5 text-center text-[11px] leading-snug text-amber-800">
+                <Info className="mt-px h-3 w-3 shrink-0" />
+                <span>
+                  After paying, stay on this page until you see the order
+                  confirmation.
+                </span>
               </p>
             )}
-            <p className="text-xs text-center text-muted-foreground mt-1">
-              {IS_WHATSAPP
-                ? "You'll be redirected to WhatsApp to confirm"
-                : "Secure payment via Razorpay"}{" "}
-              · Estimated delivery {activeDelivery.label}
-            </p>
           </div>
         </div>
       )}

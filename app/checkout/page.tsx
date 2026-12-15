@@ -226,6 +226,9 @@ export default function CheckoutPage() {
     mainProduct?.offerType === "one-pair" ? "one-pair" : "two-pair";
   const isOnePair = offerType === "one-pair";
 
+  // Free flame socks only exist in the two pair offer
+  const showFreeSocks = freeSocksOffer && !isOnePair;
+
   // Free pair only exists in the two pair offer
   const freeProduct = isOnePair ? undefined : mainProduct?.freeProduct;
 
@@ -418,7 +421,7 @@ Contact No.2: ${customerDetails.contact2 || "N/A"}
 
 *ORDER SUMMARY*
 Base Price: ₹${subtotal}
-${freeSocksOffer ? "Offer: Free Flame Socks\n" : ""}${cleanerCharge > 0 ? `Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}Shipping: ${shippingLine}
+${showFreeSocks ? "Offer: Free Flame Socks\n" : ""}${cleanerCharge > 0 ? `Add-on: Shoe Cleaner (+₹${SHOE_CLEANER_PRICE})\n` : ""}${customAddonLines}Shipping: ${shippingLine}
 ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.label}\n` : ""}*GRAND TOTAL: ₹${totalAmount}*`.trim();
   };
 
@@ -509,7 +512,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
           shippingMethod,
           addShoeCleaner: shoeCleanerAddon && addShoeCleaner,
           customAddonKeys: selectedAddonKeys,
-          freeSocksOffer,
+          freeSocksOffer: showFreeSocks,
           expectedDeliveryLabel: activeDelivery.label,
         }),
       });
@@ -554,7 +557,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
           shippingMethod,
           addShoeCleaner: shoeCleanerAddon && addShoeCleaner,
           customAddonKeys: selectedAddonKeys, // server re-reads title/price from Sanity
-          freeSocksOffer,
+          freeSocksOffer: showFreeSocks,
           expectedDeliveryLabel: activeDelivery.label,
         }),
       });
@@ -668,7 +671,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
             offerType={offerType}
             mainProduct={mainProduct}
             freeProduct={freeProduct}
-            freeSocksOffer={freeSocksOffer}
+            freeSocksOffer={showFreeSocks}
             shoeCleanerAddon={shoeCleanerAddon}
             addShoeCleaner={addShoeCleaner}
             setAddShoeCleaner={setAddShoeCleaner}
@@ -703,7 +706,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
           isOnePair={isOnePair}
           pair1Extra={pair1Extra}
           pair2Extra={pair2Extra}
-          freeSocksOffer={freeSocksOffer}
+          freeSocksOffer={showFreeSocks}
           shoeCleanerAddon={shoeCleanerAddon}
           addShoeCleaner={addShoeCleaner}
           selectedCustomAddons={selectedCustomAddons}

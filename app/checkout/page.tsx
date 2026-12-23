@@ -519,11 +519,6 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Could not create order");
 
-      fbTrackCustom("WhatsAppOrderCreated", {
-        ...buildPixelPayload(),
-        value: data.totalAmount ?? totalAmount,
-      });
-
       const message = buildWhatsAppMessage({ orderId: data.humanOrderId });
       localStorage.removeItem("cart");
       // Navigate (not window.open): after an await, popups get blocked on iOS
@@ -566,7 +561,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
         throw new Error(createData?.error || "Could not create order");
       }
 
-      const { razorpayOrder, paymentAmount: serverPaymentAmount } = createData;
+      const { razorpayOrder } = createData;
 
       const options = {
         key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
@@ -602,7 +597,8 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
               "Purchase",
               {
                 ...buildPixelPayload(),
-                value: serverPaymentAmount,
+                // Full order value (for COD, not just the advance paid now)
+                value: createData.totalAmount ?? totalAmount,
               },
               response.razorpay_payment_id,
             );

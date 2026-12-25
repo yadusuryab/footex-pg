@@ -27,7 +27,7 @@ import {
 import { CustomerDetailsForm } from "@/components/checkout/checkout-form";
 import { site } from "@/lib/site-config";
 import { client } from "@/sanityClient";
-import { fbEvent, fbTrackCustom } from "@/lib/fbq";
+import { fbEvent } from "@/lib/fbq";
 
 import { OrderSummary } from "@/components/checkout/order-summary";
 import {
@@ -372,6 +372,21 @@ export default function CheckoutPage() {
     };
   };
 
+  // The ONLY place Purchase is fired. Call it only after the server has
+  // verified the payment and returned an order ID.
+  const trackPurchase = (value: number, paymentId: string) => {
+    try {
+      fbEvent(
+        "Purchase",
+        { ...buildPixelPayload(), value },
+        paymentId, // event ID, lets Meta de-duplicate
+      );
+    } catch (err) {
+      // A tracking error must never make a paid order look failed
+      console.error("Purchase tracking failed:", err);
+    }
+  };
+
   // reason  -> gateway failure fallback (order not confirmed, manual check)
   // orderId -> WhatsApp-mode order already saved in Sanity
   const buildWhatsAppMessage = (opts: { reason?: string; orderId?: string }) => {
@@ -425,15 +440,8 @@ ${showFreeSocks ? "Offer: Free Flame Socks\n" : ""}${cleanerCharge > 0 ? `Add-on
 ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.label}\n` : ""}*GRAND TOTAL: ₹${totalAmount}*`.trim();
   };
 
+  // No Purchase event here: the order is not confirmed.
   const redirectToWhatsAppFallback = (reason: string) => {
-    // Order wasn't confirmed by Razorpay, so this is a custom event, not
-    // a standard Purchase — keeps reported Purchase revenue accurate.
-    fbTrackCustom("WhatsAppOrderHandoff", {
-      value: totalAmount,
-      currency: "INR",
-      reason,
-    });
-
     const message = buildWhatsAppMessage({ reason });
     window.open(
       `https://wa.me/${site.phone}?text=${encodeURIComponent(message)}`,
@@ -497,6 +505,7 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
   };
 
   // ---- WhatsApp flow: save order in Sanity, then open WhatsApp ----
+  // No Purchase event: nothing has been paid yet.
   const handleWhatsAppOrder = async () => {
     setIsLoading(true);
     setFormErrors([]);
@@ -588,18 +597,19 @@ ${advanceLine}${activeDelivery?.label ? `Expected Delivery: ${activeDelivery.lab
             });
             const verifyData = await verifyRes.json();
 
-            if (!verifyData.success) {
+            // Successful order = HTTP OK + verified + order ID returned
+            if (
+              !verifyRes.ok ||
+              verifyData?.success !== true ||
+              !verifyData?.orderId
+            ) {
               redirectToWhatsAppFallback("Payment verification failed");
               return;
             }
 
-            fbEvent(
-              "Purchase",
-              {
-                ...buildPixelPayload(),
-                // Full order value (for COD, not just the advance paid now)
-                value: createData.totalAmount ?? totalAmount,
-              },
+            // Full order value (for COD, not just the advance paid now)
+            trackPurchase(
+              createData.totalAmount ?? totalAmount,
               response.razorpay_payment_id,
             );
 
